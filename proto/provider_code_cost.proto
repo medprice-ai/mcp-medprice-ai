@@ -17,9 +17,9 @@ option (scalapb.options) = {
 
 // A hospital's own charges for a code (#1574), served from the hospital-prices
 // serving snapshot (#1437, #1607) rather than Postgres: every hospital's latest
-// revision, aggregated per (code, billing class, methodology, setting) with
-// HospitalCodeCostService's cleaning. It will replace HospitalCodeCostService's
-// per-hospital lookups, whose figures blend billing classes (#1543).
+// revision, aggregated per (code, billing class, methodology, setting). It
+// replaced HospitalCodeCostService's per-hospital lookups, whose figures
+// blended billing classes (#1543).
 // Until the server has opened a snapshot, every RPC fails with UNAVAILABLE.
 service ProviderCodeCostService {
   // Every billing class, methodology and setting one hospital charges a code
@@ -27,11 +27,21 @@ service ProviderCodeCostService {
   rpc GetHospitalProviderCodeCosts(HospitalProviderCodeCostsRequest)
       returns (HospitalProviderCodeCostsResponse);
   // GetHospitalProviderCodeCosts for up to 100 codes of one hospital, answered
-  // from one read of the hospital's own provider code-cost file. The
-  // snapshot-backed counterpart of HospitalCodeCostService's
-  // BatchGetHospitalCodeCost, which stays as it is.
+  // from one read of the hospital's own provider code-cost file.
   rpc BatchGetHospitalProviderCodeCosts(BatchHospitalProviderCodeCostsRequest)
       returns (BatchHospitalProviderCodeCostsResponse);
+  // One hospital's charges for a code in each of its filings, oldest first
+  // (#404): GetHospitalProviderCodeCosts with each of its revision_ids, in one
+  // call, for a chart of the code's price revision over revision.
+  rpc GetHospitalProviderCodeCostHistory(HospitalProviderCodeCostHistoryRequest)
+      returns (HospitalProviderCodeCostHistoryResponse);
+  // GetHospitalProviderCodeCostHistory for up to 100 codes of one hospital
+  // (#2287), answered from one read of each of the hospital's filings' own
+  // provider code-cost files (one per filing, not one per code and filing), for
+  // a list of codes with each one's price over time.
+  rpc BatchGetHospitalProviderCodeCostHistory(
+      BatchHospitalProviderCodeCostHistoryRequest)
+      returns (BatchHospitalProviderCodeCostHistoryResponse);
   // The codes one hospital reports on its latest revision, as ListCodes lists
   // them (code_catalog's description, hospital count and AI description, with
   // the same code_type, query and sort), each with the hospital's own
@@ -50,6 +60,15 @@ service ProviderCodeCostService {
   // snapshot and never blending billing classes.
   rpc GetCodeProviderPriceDistribution(CodeProviderPriceDistributionRequest)
       returns (CodeProviderPriceDistributionResponse);
+  // A price summary of one code for every state at once (#2253), for a state
+  // heat map: each state's hospital count, minimum, percentiles, median, mean
+  // and maximum of the hospitals' figures, with the national summary of the same
+  // request to colour a state as a multiple of it. Each state's figures are
+  // what GetCodeProviderPriceDistribution returns for that state (the same
+  // hospitals, the same figure per hospital, the same percentiles), computed in
+  // one pass over the code's rows instead of one call per state.
+  rpc GetCodeProviderStatePriceSummary(CodeProviderStatePriceSummaryRequest)
+      returns (CodeProviderStatePriceSummaryResponse);
   // Which billing classes, methodologies and settings hospitals file a code
   // under, and how many hospitals each has: what a caller needs to offer the
   // choices before listing or distributing one of them, without walking every
@@ -147,8 +166,9 @@ message HospitalProviderCodeCostsResponse {
   // The hospital's figure over every billing class, methodology and setting,
   // whatever the filter; unset when it doesn't charge the code.
   ProviderCodeCost all_terms = 8;
-  // The request's revision_id when it named one; empty for the snapshot's
-  // (latest) answer.
+  // The filing the figures are for: the request's revision_id when it named
+  // one, else the hospital's latest revision, the one the snapshot holds. Match
+  // it to HospitalRecord.revisions for its date.
   string revision_id = 9;
   // The grouping of `costs`, as the request asked.
   GroupBy group_by = 10;
@@ -162,11 +182,111 @@ message HospitalProviderCodeCostsResponse {
   optional LlmProvenance ai_description_provenance = 12;
 }
 
+message HospitalProviderCodeCostHistoryRequest {
+  // HospitalRecord.hospital_id from ListHospitals.
+  string hospital_id = 1;
+  // e.g. "CPT". Codes are canonicalized like every other RPC's.
+  string code_type = 2;
+  // e.g. "99213"
+  string code = 3;
+  // As HospitalProviderCodeCostsRequest's, applied to every filing. A chart
+  // line is one group (GROUP_BY_ALL, or a filter naming one set of terms), so
+  // facility and professional fees are never drawn as one line (#1543).
+  PriceTermsFilter filter = 4;
+  GroupBy group_by = 5;
+}
+
+// One filing's figures for the code.
+message HospitalProviderCodeCostRevision {
+  // As HospitalRecord.revisions' revision_id: pass it to
+  // GetHospitalProviderCodeCosts for this filing alone.
+  string revision_id = 1;
+  // ISO-8601 date (e.g. "2026-03-01") the filing's source file says it was
+  // last updated on: the chart's time axis.
+  string revision_date = 2;
+  // The CMS file version the filing follows (e.g. "2.2.0", "3.0.0"). A change
+  // between two filings can change a code's figures with no price changing
+  // (a v3.0 refiling adds rows a v2.2 one didn't have), so a chart marks it.
+  string cms_version = 3;
+  // As HospitalProviderCodeCostsResponse's costs and all_terms for this
+  // filing: empty and unset when the filing doesn't charge the code.
+  repeated ProviderCodeCost costs = 4;
+  ProviderCodeCost all_terms = 5;
+}
+
+// NOT_FOUND when hospital_id names no hospital. A filing held for review
+// (#2204: much smaller than the one before it) is left out. UNAVAILABLE while
+// the server has no snapshot open.
+message HospitalProviderCodeCostHistoryResponse {
+  string hospital_id = 1;
+  // As its newest filing names it.
+  string hospital_name = 2;
+  string location = 3;
+  // The requested code in canonical form.
+  string code_type = 4;
+  string code = 5;
+  // The grouping of each revision's costs, as the request asked.
+  GroupBy group_by = 6;
+  // Every filing with a provider code-cost file, oldest revision_date first,
+  // including those that don't charge the code (so a chart can show the code
+  // appearing or being dropped).
+  repeated HospitalProviderCodeCostRevision revisions = 7;
+  // The hospital's filings that have no provider code-cost file yet (not
+  // loaded, or not built), left out of revisions rather than failing the call.
+  repeated string unbuilt_revision_ids = 8;
+  // As HospitalProviderCodeCostsResponse's.
+  optional string ai_description = 9;
+  optional LlmProvenance ai_description_provenance = 10;
+}
+
 message ProviderCodeRef {
   // e.g. "CPT". Codes are canonicalized like every other RPC's.
   string code_type = 1;
   // e.g. "99213"
   string code = 2;
+}
+
+message BatchHospitalProviderCodeCostHistoryRequest {
+  // HospitalRecord.hospital_id from ListHospitals. Empty is INVALID_ARGUMENT.
+  string hospital_id = 1;
+  // 1 to 100 codes, else INVALID_ARGUMENT, as is a malformed code. The same
+  // code twice (also after canonicalization) is answered twice.
+  repeated ProviderCodeRef codes = 2;
+  // As HospitalProviderCodeCostHistoryRequest's, applied to every code and
+  // filing.
+  PriceTermsFilter filter = 3;
+  GroupBy group_by = 4;
+}
+
+// One requested code's price in each of the hospital's filings.
+message HospitalProviderCodeCostHistoryEntry {
+  // The requested code in canonical form.
+  string code_type = 1;
+  string code = 2;
+  // As HospitalProviderCodeCostHistoryResponse.revisions: every filing with a
+  // provider code-cost file, oldest revision_date first, with no costs and no
+  // all_terms in those that don't charge the code. A code the hospital never
+  // charges has every revision empty; it is not an error.
+  repeated HospitalProviderCodeCostRevision revisions = 3;
+  // As HospitalProviderCodeCostsResponse's.
+  optional string ai_description = 4;
+  optional LlmProvenance ai_description_provenance = 5;
+}
+
+// NOT_FOUND when hospital_id names no hospital. A filing held for review
+// (#2204) is left out. UNAVAILABLE while the server has no snapshot open.
+message BatchHospitalProviderCodeCostHistoryResponse {
+  string hospital_id = 1;
+  // As its newest filing names it.
+  string hospital_name = 2;
+  string location = 3;
+  // The grouping of each revision's costs, as the request asked.
+  GroupBy group_by = 4;
+  // One per requested code, in request order.
+  repeated HospitalProviderCodeCostHistoryEntry results = 5;
+  // The hospital's filings that have no provider code-cost file yet (not
+  // loaded, or not built), left out of every entry's revisions.
+  repeated string unbuilt_revision_ids = 6;
 }
 
 message BatchHospitalProviderCodeCostsRequest {
@@ -194,7 +314,8 @@ message BatchHospitalProviderCodeCostsResponse {
   // The serving snapshot the answer came from; empty when the request named a
   // revision_id.
   string snapshot_id = 2;
-  // The request's revision_id when it named one; empty otherwise.
+  // The filing the codes are of: the request's revision_id when it named one,
+  // else the hospital's latest revision (#2205).
   string revision_id = 3;
 }
 
@@ -229,11 +350,12 @@ message ListHospitalProviderCodesResponse {
   // The serving snapshot the latest revision was taken from; empty when the
   // request named a revision_id.
   string snapshot_id = 4;
-  // The request's revision_id when it named one; empty otherwise.
+  // The filing the codes are of: the request's revision_id when it named one,
+  // else the hospital's latest revision (#2205).
   string revision_id = 5;
 }
 
-// The orders of ListHospitalCodeCosts' HospitalCostOrder, applied to each
+// The hospital orders (core's HospitalCostOrder), applied to each
 // row (a hospital's figure under one set of terms, or its all-terms figure).
 // Ties break by hospital_id, then billing class, methodology and setting, so
 // paging is stable. The *_ASC orders list a 0 value (a price of 0 filed, a
@@ -283,7 +405,7 @@ message ListCodeProviderHospitalsRequest {
   // listed. Unset is per terms with no filter.
   PriceTermsFilter filter = 3;
   HospitalProviderCodeCostOrder order_by = 4;
-  // Defaults to 500, capped at 500, like ListHospitalCodeCosts.
+  // Defaults to 500, capped at 500.
   int32 page_size = 5;
   // Opaque token from a previous call with the same request fields. Empty
   // for the first page.
@@ -293,8 +415,8 @@ message ListCodeProviderHospitalsRequest {
   // Only rows whose sample_count_sum_min is at least this; 0 (the default)
   // keeps every row. INVALID_ARGUMENT when negative.
   int64 min_sample_count = 8;
-  // Optional case-insensitive hospital-name search, matched like
-  // ListHospitalCodeCosts' query against the hospital's (corrected) name;
+  // Optional case-insensitive hospital-name search against the hospital's
+  // (corrected) name (exact, prefix, word-start, then substring matches);
   // blank is no search. total_count and next_page_token count the matches
   // only.
   string query = 9;
@@ -438,6 +560,88 @@ message CodeProviderPriceDistributionResponse {
 message ClassPrice {
   double median_price = 1;
   int32 hospital_count = 2;
+}
+
+// The same selection as CodeProviderPriceDistributionRequest, without a state
+// (every state is returned), a histogram or a reference price: one figure per
+// hospital, so the filter must name every term the grouping keeps (all three
+// per terms; the billing class, or the methodology, by one of those; nothing for
+// all terms), else INVALID_ARGUMENT naming the terms missing.
+message CodeProviderStatePriceSummaryRequest {
+  string code_type = 1;
+  string code = 2;
+  PriceTermsFilter filter = 3;
+  GroupBy group_by = 4;
+  // Only hospitals whose figure has a sample_count_sum_min of at least this;
+  // 0 keeps every hospital. INVALID_ARGUMENT when negative.
+  int64 min_sample_count = 5;
+  // Which figure of each hospital to summarize; UNSPECIFIED means AVERAGE. As
+  // CodeProviderPriceDistributionRequest.statistic.
+  PriceStatistic statistic = 6;
+}
+
+// The distribution of the hospitals' figures in one place: the figures of a
+// GetCodeProviderPriceDistribution response over the same hospitals.
+message PriceSummary {
+  // Hospitals with a positive figure, as the distribution counts them.
+  int32 hospital_count = 1;
+  double min = 2;
+  double p10 = 3;
+  double p25 = 4;
+  double median = 5;
+  double p75 = 6;
+  double p90 = 7;
+  double max = 8;
+  double mean = 9;
+  // How many procedures these hospitals report doing: the sums, over the
+  // hospitals counted in hospital_count, of each one's sample_count_sum_min and
+  // sample_count_sum_max, as ProviderCodeCost's. A range because CMS
+  // de-identifies a count of 1 to 10 as "1 through 10" (#719).
+  int64 sample_count_min = 10;
+  int64 sample_count_max = 11;
+  // True iff sample_count_min == sample_count_max.
+  bool sample_count_exact = 12;
+  // How many of the hospitals file a sample count at all (a hospital that
+  // files none has 0, which means not reported, not none done), so a caller can
+  // tell a state whose count is a floor from one whose hospitals report few.
+  int32 hospitals_reporting_sample_count = 13;
+}
+
+message StatePriceSummary {
+  // Two-letter USPS code, as in `state` on the other RPCs.
+  string state = 1;
+  PriceSummary summary = 2;
+}
+
+message CodeProviderStatePriceSummaryResponse {
+  // One entry per state with at least one hospital that has a positive figure,
+  // by state code; a state with none is left out. A hospital in several states
+  // is in each of them (as `state` on the other RPCs), so the states' hospital
+  // counts can add up to more than the national one.
+  repeated StatePriceSummary states = 1;
+  // Every hospital with a positive figure, each counted once; unset when none
+  // has one.
+  optional PriceSummary national = 2;
+  string snapshot_id = 3;
+  // The requested code in canonical form.
+  string code_type = 4;
+  string code = 5;
+  // The grouping the figures were taken at, as the request asked.
+  GroupBy group_by = 6;
+  // The code's plain-English description from the code catalog, as
+  // ListCodeProviderHospitalsResponse's, read from Postgres on every call (not
+  // from the snapshot), so a caller needs no hospital list for a heading
+  // (#2258). Unset until the AI description job has processed the code, and for
+  // a code the catalog does not have.
+  optional string ai_description = 7;
+  // Unset when ai_description is, and for descriptions stored before
+  // provenance was recorded.
+  optional LlmProvenance ai_description_provenance = 8;
+  // The code's original description from the code catalog, the fallback when
+  // ai_description is unset (the list response falls back to its rows'
+  // code_description; this response has no rows). Unset for a code the catalog
+  // does not have.
+  optional string raw_description = 9;
 }
 
 message GetCodeProviderTermsSummaryRequest {

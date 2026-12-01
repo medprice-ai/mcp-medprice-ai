@@ -1,6 +1,7 @@
 syntax = "proto3";
 package ai.medprice.api;
 
+import "llm_provenance.proto";
 import "price_distribution.proto";
 import "price_terms.proto";
 import "scalapb/scalapb.proto";
@@ -24,6 +25,12 @@ service PayerCodeCostService {
   // Every plan rate one hospital files for a code, cheapest average first.
   rpc GetHospitalCodePayerRates(HospitalCodePayerRatesRequest)
       returns (HospitalCodePayerRatesResponse);
+  // Every plan rate one hospital files for a code in each of its filings,
+  // oldest first (#404): GetHospitalCodePayerRates with each of its
+  // revision_ids, in one call and one read of the filings' files, for a chart
+  // of a payer's negotiated rate revision over revision.
+  rpc GetHospitalCodePayerRateHistory(HospitalCodePayerRateHistoryRequest)
+      returns (HospitalCodePayerRateHistoryResponse);
   // One payer's rate for a code at each hospital, one row per billing class,
   // methodology and setting, one page of them.
   rpc ListCodePayerHospitals(ListCodePayerHospitalsRequest)
@@ -39,6 +46,16 @@ service PayerCodeCostService {
   // one payer's hospitals.
   rpc GetCodePayersPriceDistribution(CodePayersPriceDistributionRequest)
       returns (CodePayersPriceDistributionResponse);
+  // A summary of what payers pay for a code in every state at once (#2264), for
+  // a state map of payer rates as GetCodeProviderStatePriceSummary is for
+  // hospital prices: per state and nationally the hospital count and the count,
+  // min, percentiles, median, mean and max of the figures of GetCodePayersPriceDistribution
+  // (one per payer) or, with a payer_slug, of GetCodePayerPriceDistribution
+  // (that payer's, one per hospital). Each state's figures are what the
+  // corresponding RPC returns for that `state`, from one read of the code's
+  // rows instead of one call per state.
+  rpc GetCodePayerStatePriceSummary(CodePayerStatePriceSummaryRequest)
+      returns (CodePayerStatePriceSummaryResponse);
   // Every payer in the snapshot, independent of a code (#1947), most hospitals
   // first. About 70, so it is not paginated.
   rpc ListPayers(ListPayersRequest) returns (ListPayersResponse);
@@ -197,9 +214,56 @@ message HospitalCodePayerRatesResponse {
   // The requested code in canonical form.
   string code_type = 6;
   string code = 7;
-  // The request's revision_id when it named one; empty for the snapshot's
-  // (latest) answer.
+  // The filing the figures are for: the request's revision_id when it named
+  // one, else the hospital's latest revision, the one the snapshot holds. Match
+  // it to HospitalRecord.revisions for its date.
   string revision_id = 8;
+}
+
+message HospitalCodePayerRateHistoryRequest {
+  // HospitalRecord.hospital_id from ListHospitals.
+  string hospital_id = 1;
+  string code_type = 2;
+  string code = 3;
+  // As HospitalCodePayerRatesRequest's, applied to every filing.
+  PriceTermsFilter filter = 4;
+}
+
+// One filing's plan rates for the code.
+message HospitalCodePayerRateRevision {
+  // As HospitalRecord.revisions' revision_id: pass it to
+  // GetHospitalCodePayerRates for this filing alone.
+  string revision_id = 1;
+  // ISO-8601 date (e.g. "2026-03-01") the filing's source file says it was
+  // last updated on: the chart's time axis.
+  string revision_date = 2;
+  // The CMS file version the filing follows (e.g. "2.2.0", "3.0.0"); a chart
+  // marks a change, which can change rates with no price changing.
+  string cms_version = 3;
+  // Whether the filing has any payer-specific negotiated rates: empty `rates`
+  // in a filing without them says nothing about the code.
+  bool has_payer_data = 4;
+  // As HospitalCodePayerRatesResponse's rates for this filing, cheapest
+  // average first; empty when it files no rate for the code.
+  repeated PlanRate rates = 5;
+}
+
+// NOT_FOUND when hospital_id names no hospital. A filing held for review
+// (#2204) is left out. UNAVAILABLE while the server has no snapshot open.
+message HospitalCodePayerRateHistoryResponse {
+  string hospital_id = 1;
+  // As its newest filing names it.
+  string hospital_name = 2;
+  string location = 3;
+  // The requested code in canonical form.
+  string code_type = 4;
+  string code = 5;
+  // Every filing with a payer-rate file, oldest revision_date first,
+  // including those with no rate for the code.
+  repeated HospitalCodePayerRateRevision revisions = 6;
+  // The hospital's filings that have no payer-rate file yet (not loaded, or
+  // not built), left out of revisions rather than failing the call.
+  repeated string unbuilt_revision_ids = 7;
 }
 
 enum HospitalPayerRateOrder {
@@ -244,7 +308,7 @@ message ListCodePayerHospitalsRequest {
   string payer_slug = 3;
   PriceTermsFilter filter = 4;
   HospitalPayerRateOrder order_by = 5;
-  // Defaults to 500, capped at 500, like ListHospitalCodeCosts.
+  // Defaults to 500, capped at 500.
   int32 page_size = 6;
   // Opaque token from a previous call with the same request fields. Empty
   // for the first page.
@@ -333,14 +397,15 @@ message CodePayersPriceDistributionRequest {
   // (`facility` and `professional` on the response), so a page that draws a
   // facility-against-professional bar needs no call per class (#2165). Both
   // classes are always returned, whatever billing class the filter picks.
-  // The figure is each payer's average over its hospitals' rate lines, as the
-  // distribution's AVERAGE, and the class median is over the payers. With
+  // The figure is each payer's median over its hospitals, as the
+  // distribution's MEDIAN (#2270: a payer's average can be pulled up by one
+  // costly hospital), and the class median is over the payers. With
   // group_by ALL_EXCEPT_PER_DIEM the lines that are per diem are left out, as in
   // the distribution beside it (a day's rate would pull a stay's price down), a
   // live query over the code's rows; every other grouping includes them, read
   // from the snapshot's payer_code_prices. Both are national, and only a
-  // request that asks for exactly that gets them (no `state`, statistic AVERAGE
-  // or unspecified, min_hospital_count 0 or 1, a filter naming no methodology
+  // request that asks for exactly that gets them (no `state`, statistic MEDIAN,
+  // min_hospital_count 0 or 1, a filter naming no methodology
   // or setting). Any other request leaves them unset, never a figure of other
   // terms. False leaves them unset and costs nothing.
   bool include_class_breakdown = 10;
@@ -362,6 +427,91 @@ message CodePayersPriceDistributionResponse {
   // class.
   optional PayerClassPrice facility = 5;
   optional PayerClassPrice professional = 6;
+}
+
+// The figures of one subject, every state at once. The grouping, filter and
+// statistic are as on GetCodePayersPriceDistribution (and, with a payer_slug,
+// GetCodePayerPriceDistribution): one figure per hospital, so the filter must
+// name every term the grouping keeps (ALL with none, BILLING_CLASS plus a
+// billing class, METHODOLOGY plus a methodology, PER_COMBINATION all three),
+// else INVALID_ARGUMENT. A map of dollars names a billing class and never mixes
+// the two: group_by BILLING_CLASS with a billing class filter. Percent-of-
+// charges rows are what the two RPCs count: a dollar statistic leaves a
+// hospital with only percentage lines out (it has no dollar rate), a PERCENT
+// statistic counts only the hospitals that have them.
+message CodePayerStatePriceSummaryRequest {
+  string code_type = 1;
+  string code = 2;
+  PayerGroupBy group_by = 3;
+  PriceTermsFilter filter = 4;
+  // Which figure each subject is reduced to; UNSPECIFIED means AVERAGE. As on
+  // GetCodePayersPriceDistribution (a payer's figure over its hospitals) and,
+  // with a payer_slug, GetCodePayerPriceDistribution (a hospital's figure).
+  PriceStatistic statistic = 5;
+  // Leaves out the payers filed, in a state (or nationally), by fewer hospitals
+  // than this (0 or 1: none); with a payer_slug, the states where fewer
+  // hospitals file that payer. INVALID_ARGUMENT when negative. A state's
+  // hospital_count is not narrowed by it.
+  int64 min_hospital_count = 6;
+  // A PayerSummary.payer_slug, e.g. "aetna": the subjects are that payer's
+  // hospitals (one figure per hospital, as GetCodePayerPriceDistribution)
+  // instead of the payers (one figure per payer). Empty means every payer.
+  string payer_slug = 7;
+}
+
+// The count, minimum, percentiles, median, mean and maximum of the figures of a
+// place's subjects (payers, or one payer's hospitals), as PriceSummary but
+// without sample counts, which payer rates don't carry.
+message PayerPriceSummary {
+  // Subjects with a positive figure, as the distribution counts them: payers,
+  // or hospitals with a payer_slug.
+  int32 count = 1;
+  double min = 2;
+  double p10 = 3;
+  double p25 = 4;
+  double median = 5;
+  double p75 = 6;
+  double p90 = 7;
+  double max = 8;
+  double mean = 9;
+  // The hospitals in the place with a rate for the code under the filter (and of
+  // the payer, with a payer_slug), each once, whatever the subjects are: the
+  // payer count alone doesn't say how many hospitals stand behind it.
+  int32 hospital_count = 10;
+}
+
+message StatePayerPriceSummary {
+  // Two-letter USPS code, as `state` on the other RPCs.
+  string state = 1;
+  PayerPriceSummary summary = 2;
+}
+
+message CodePayerStatePriceSummaryResponse {
+  // One entry per state with at least one subject with a positive figure, by
+  // state code; a state with none is left out. A hospital in several states is
+  // in each of them, so the states' hospital counts can add up to more than the
+  // national one.
+  repeated StatePayerPriceSummary states = 1;
+  // Every hospital, each counted once; unset when no subject has a figure.
+  optional PayerPriceSummary national = 2;
+  string snapshot_id = 3;
+  // The requested code in canonical form.
+  string code_type = 4;
+  string code = 5;
+  PayerGroupBy group_by = 6;
+  // The requested payer, as given (lower case), or empty.
+  string payer_slug = 7;
+  // The code's plain-English description from the code catalog, as
+  // GetCodeProviderStatePriceSummaryResponse's (#2258), read from Postgres on
+  // every call. Unset until the AI description job has processed the code, and
+  // for a code the catalog does not have.
+  optional string ai_description = 8;
+  // Unset when ai_description is, and for descriptions stored before
+  // provenance was recorded.
+  optional LlmProvenance ai_description_provenance = 9;
+  // The code's original description from the code catalog, the fallback when
+  // ai_description is unset. Unset for a code the catalog does not have.
+  optional string raw_description = 10;
 }
 
 // One billing class's median price and the payers behind it.

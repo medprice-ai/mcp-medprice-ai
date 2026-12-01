@@ -92,6 +92,19 @@ message HospitalRevisionRecord {
   // by "recently added to medprice" instead of "recently updated by the
   // hospital" (see issue #559).
   string added_at = 4;
+  // The Type 2 (organization) NPIs this filing's CMS header lists (#2200),
+  // so a client can follow them from one filing to the next. Unset when the
+  // header hasn't been read (a few JSON files put type_2_npi after their
+  // charge data, out of reach of a quick read); set with an empty list for a
+  // filing that lists none (every CMS v2.2 file). An NPI is not unique to one
+  // hospital: sibling facilities often list their parent's NPIs.
+  RevisionNpis npis = 5;
+}
+
+// A filing's Type 2 NPIs, sorted and distinct. Its own message so that "not
+// read" (the field unset) and "lists none" (an empty list) differ.
+message RevisionNpis {
+  repeated string type_2_npis = 1;
 }
 
 message ListHospitalsRequest {

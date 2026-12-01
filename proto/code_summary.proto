@@ -114,23 +114,23 @@ message CodeSummary {
   // unset when ai_description is empty or predates provenance tracking.
   optional LlmProvenance ai_description_provenance = 9;
   // The code's network-wide price (#1923), unset when no hospital has a
-  // positive average price for it. Always network-wide, like the sort orders
+  // positive median price for it. Always network-wide, like the sort orders
   // by price, even when ListCodesRequest.hospital_id is set. Taken over all
   // billing classes, methodologies and settings (GROUP_BY_ALL), so a facility
   // fee and a professional one are blended. The median of the hospitals'
-  // average prices:
+  // median prices (each hospital's typical negotiated rate):
   optional double median_price = 10;
-  // p90 / p10 of the hospitals' average prices.
+  // p90 / p10 of the hospitals' median prices.
   optional double price_spread = 11;
-  // Hospitals with a positive average price behind both figures.
+  // Hospitals with a positive median price behind both figures.
   optional int32 priced_hospital_count = 12;
   // When the snapshot the figures come from was published; they are
   // recomputed with each snapshot.
   optional google.protobuf.Timestamp priced_at = 13;
   // The code's network-wide median price under each billing class (#2144): the
-  // median over hospitals of each hospital's average price for the code under
+  // median over hospitals of each hospital's median price for the code under
   // that class, the figure GetCodeProviderPriceDistribution gives with
-  // GROUP_BY_BILLING_CLASS and a filter naming it. Network-wide like
+  // GROUP_BY_BILLING_CLASS, a filter naming it and PRICE_STATISTIC_MEDIAN. Network-wide like
   // median_price, whatever hospital_id says. Unset when no hospital files the
   // class.
   optional double facility_median_price = 14;

@@ -1093,6 +1093,144 @@ const toolDefinitions = {
       required: ["code_type", "code"]
     }
   },
+  get_hospital_provider_code_cost_history: {
+    name: "get_hospital_provider_code_cost_history",
+    title: "Get a hospital's charge history for a code",
+    description: "One hospital's charges for a (code_type, code) in each of its filings (revisions), oldest first, for charting a price over time: revision_id, revision_date, cms_version and the figures per group_by grouping (default per billing class, methodology and setting; use GROUP_BY_ALL or a filter naming one group so facility and professional fees are not drawn as one line). unbuilt_revision_ids lists filings whose data isn't built yet. Backed by the hospital-prices serving snapshot; fails with UNAVAILABLE until the server has opened one.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        hospital_id: { type: "string", description: "Opaque hospital identifier from list_hospitals." },
+        code_type: {
+          type: "string",
+          description: "Code system the billing code belongs to, e.g. APR-DRG, CDM, CPT, HCPCS, MS-DRG, RC."
+        },
+        code: { type: "string" },
+        filter: priceTermsFilterSchema,
+        group_by: groupBySchema
+      },
+      required: ["hospital_id", "code_type", "code"]
+    }
+  },
+  batch_get_hospital_provider_code_cost_history: {
+    name: "batch_get_hospital_provider_code_cost_history",
+    title: "Batch get a hospital's charge history for codes",
+    description: "Batch counterpart to get_hospital_provider_code_cost_history: one hospital's charges for 1 to 100 codes in each of its filings (revisions), oldest first, in one call (upstream #2287), results in request order. Use for a list of codes with each one's price over time instead of one history call per code. A code the hospital never charges is an entry whose revisions are all empty, not an error. group_by (default per billing class, methodology and setting; use GROUP_BY_ALL or a filter naming one group for one line per code) and filter apply to every code and filing. unbuilt_revision_ids lists filings with no data built yet. Backed by the hospital-prices serving snapshot; fails with UNAVAILABLE until the server has opened one.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        hospital_id: { type: "string", description: "Opaque hospital identifier from list_hospitals." },
+        codes: {
+          type: "array",
+          minItems: 1,
+          maxItems: 100,
+          items: {
+            type: "object",
+            properties: {
+              code_type: { type: "string" },
+              code: { type: "string" }
+            },
+            required: ["code_type", "code"]
+          }
+        },
+        filter: priceTermsFilterSchema,
+        group_by: groupBySchema
+      },
+      required: ["hospital_id", "codes"]
+    }
+  },
+  get_code_provider_state_price_summary: {
+    name: "get_code_provider_state_price_summary",
+    title: "Summarize a code's hospital prices by state",
+    description: "Price summary of a (code_type, code) in every state at once, for a state map: per state and nationally the hospital count, min, p10/p25/median/p75/p90, max, mean and the summed sample counts of each hospital's figure. Each state's figures equal get_code_provider_price_distribution with that state. The filter must name every term the group_by grouping keeps, else INVALID_ARGUMENT. A hospital in several states counts in each. Also returns ai_description and raw_description. Backed by the hospital-prices serving snapshot; fails with UNAVAILABLE until the server has opened one.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        code_type: {
+          type: "string",
+          description: "Code system the billing code belongs to, e.g. APR-DRG, CDM, CPT, HCPCS, MS-DRG, RC."
+        },
+        code: { type: "string" },
+        filter: priceTermsFilterSchema,
+        group_by: groupBySchema,
+        min_sample_count: { type: "integer", description: "Only hospitals whose figure has at least this many billing records. Negative values are rejected." },
+        statistic: {
+          type: "string",
+          enum: [...PRICE_STATISTICS],
+          description: "Which per-hospital figure to summarize (default average)."
+        }
+      },
+      required: ["code_type", "code"]
+    }
+  },
+  get_hospital_code_payer_rate_history: {
+    name: "get_hospital_code_payer_rate_history",
+    title: "Get a hospital's payer-rate history for a code",
+    description: "Every plan rate one hospital files for a (code_type, code) in each of its filings, oldest first, for charting a payer's negotiated rate revision over revision: revision_id, revision_date, cms_version, has_payer_data (empty rates in a filing without payer data says nothing about the code) and the plan rates. Same rate fields as get_hospital_code_payer_rates. Filings held for review are left out. Backed by the hospital-prices serving snapshot; fails with UNAVAILABLE until the server has opened one.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        hospital_id: { type: "string", description: "A hospital_id from list_hospitals." },
+        code_type: {
+          type: "string",
+          description: "Code system the billing code belongs to, e.g. APR-DRG, CDM, CPT, HCPCS, MS-DRG, RC."
+        },
+        code: { type: "string" },
+        filter: priceTermsFilterSchema
+      },
+      required: ["hospital_id", "code_type", "code"]
+    }
+  },
+  get_code_payer_state_price_summary: {
+    name: "get_code_payer_state_price_summary",
+    title: "Summarize what payers pay for a code by state",
+    description: "Summary of what payers pay for a (code_type, code) in every state at once, for a state map of payer rates: per state and nationally the count, min, p10/p25/median/p75/p90, max and mean of the figures of get_code_payers_price_distribution (one per payer) or, with payer_slug, of get_code_payer_price_distribution (that payer's, one per hospital). The filter must name every term the group_by grouping keeps, else INVALID_ARGUMENT. Also returns ai_description and raw_description. Backed by the hospital-prices serving snapshot; fails with UNAVAILABLE until the server has opened one.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        code_type: {
+          type: "string",
+          description: "Code system the billing code belongs to, e.g. APR-DRG, CDM, CPT, HCPCS, MS-DRG, RC."
+        },
+        code: { type: "string" },
+        payer_slug: { type: "string", description: "Optional payer_slug (e.g. \"aetna\"): summarize that payer's per-hospital figures instead of one figure per payer." },
+        group_by: payerGroupBySchema,
+        filter: priceTermsFilterSchema,
+        statistic: {
+          type: "string",
+          enum: [...PRICE_STATISTICS],
+          description: "Which figure to summarize (default average)."
+        },
+        min_hospital_count: { type: "integer", description: "Leave out payers filed by fewer hospitals than this (0 or 1: none). Negative is rejected." }
+      },
+      required: ["code_type", "code"]
+    }
+  },
   list_code_payers: {
     name: "list_code_payers",
     title: "List payers' negotiated rates for a code",
@@ -1757,6 +1895,87 @@ function createMcpServer(): Server {
           min_sample_count: args.min_sample_count ?? 0,
           state: args.state ?? ""
         }, { code_type: args.code_type, code: args.code })
+      }
+
+      if (request.params.name === "get_hospital_provider_code_cost_history") {
+        const args = z.object({
+          hospital_id: z.string(), code_type: z.string(), code: z.string(),
+          filter: priceTermsFilterZod, group_by: groupByZod
+        }).parse(request.params.arguments)
+
+        return callProviderRpc("get_hospital_provider_code_cost_history", "GetHospitalProviderCodeCostHistory", {
+          hospital_id: args.hospital_id,
+          code_type: args.code_type,
+          code: args.code,
+          filter: toPriceTermsFilter(args.filter),
+          group_by: args.group_by ?? "GROUP_BY_PER_COMBINATION"
+        }, { hospital_id: args.hospital_id, code_type: args.code_type, code: args.code })
+      }
+
+      if (request.params.name === "batch_get_hospital_provider_code_cost_history") {
+        const args = z.object({
+          hospital_id: z.string(),
+          codes: z.array(z.object({ code_type: z.string(), code: z.string() })).min(1),
+          filter: priceTermsFilterZod,
+          group_by: groupByZod
+        }).parse(request.params.arguments)
+
+        return callProviderRpc("batch_get_hospital_provider_code_cost_history", "BatchGetHospitalProviderCodeCostHistory", {
+          hospital_id: args.hospital_id,
+          codes: args.codes,
+          filter: toPriceTermsFilter(args.filter),
+          group_by: args.group_by ?? "GROUP_BY_PER_COMBINATION"
+        }, { hospital_id: args.hospital_id, code_count: args.codes.length })
+      }
+
+      if (request.params.name === "get_code_provider_state_price_summary") {
+        const args = z.object({
+          code_type: z.string(), code: z.string(),
+          filter: priceTermsFilterZod, group_by: groupByZod,
+          min_sample_count: z.number().int().optional(),
+          statistic: z.enum(PRICE_STATISTICS).optional()
+        }).parse(request.params.arguments)
+
+        return callProviderRpc("get_code_provider_state_price_summary", "GetCodeProviderStatePriceSummary", {
+          code_type: args.code_type,
+          code: args.code,
+          filter: toPriceTermsFilter(args.filter),
+          group_by: args.group_by ?? "GROUP_BY_PER_COMBINATION",
+          min_sample_count: args.min_sample_count ?? 0,
+          statistic: args.statistic ?? "PRICE_STATISTIC_UNSPECIFIED"
+        }, { code_type: args.code_type, code: args.code })
+      }
+
+      if (request.params.name === "get_hospital_code_payer_rate_history") {
+        const args = z.object({
+          hospital_id: z.string(), code_type: z.string(), code: z.string(),
+          filter: priceTermsFilterZod
+        }).parse(request.params.arguments)
+
+        return callProviderRpc("get_hospital_code_payer_rate_history", "GetHospitalCodePayerRateHistory", {
+          hospital_id: args.hospital_id,
+          code_type: args.code_type,
+          code: args.code,
+          filter: toPriceTermsFilter(args.filter)
+        }, { hospital_id: args.hospital_id, code_type: args.code_type, code: args.code }, payerClient)
+      }
+
+      if (request.params.name === "get_code_payer_state_price_summary") {
+        const args = z.object({
+          code_type: z.string(), code: z.string(), payer_slug: z.string().optional(),
+          group_by: payerGroupByZod, filter: priceTermsFilterZod,
+          statistic: z.enum(PRICE_STATISTICS).optional(), min_hospital_count: z.number().int().optional()
+        }).parse(request.params.arguments)
+
+        return callProviderRpc("get_code_payer_state_price_summary", "GetCodePayerStatePriceSummary", {
+          code_type: args.code_type,
+          code: args.code,
+          payer_slug: args.payer_slug ?? "",
+          group_by: args.group_by ?? "PAYER_GROUP_BY_PER_COMBINATION",
+          filter: toPriceTermsFilter(args.filter),
+          statistic: args.statistic ?? "PRICE_STATISTIC_UNSPECIFIED",
+          min_hospital_count: args.min_hospital_count ?? 0
+        }, { code_type: args.code_type, code: args.code }, payerClient)
       }
 
       if (request.params.name === "list_code_payers") {
