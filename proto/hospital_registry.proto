@@ -72,6 +72,14 @@ message HospitalRecord {
   // The hospital's distinct states, sorted by USPS code, one per state any of
   // its locations is in. Empty only when no location has a state (#1946).
   repeated string states = 8;
+  // Other names the hospital goes by (#2347): the location names its latest
+  // filing's CMS header gives (location_name), less any that only repeat
+  // hospital_name. Often the public name where hospital_name is the legal
+  // entity: "VHS OF PHOENIX INC" has "Abrazo Central Hospital". In the
+  // header's order. ListHospitals' query matches them as it does
+  // hospital_name. Empty when the filing names none, or its header hasn't been
+  // read yet.
+  repeated string aliases = 9;
 }
 
 message HospitalRevisionRecord {

@@ -206,6 +206,11 @@ const listHospitalsOutputSchema = {
             description: "The hospital's distinct states (USPS codes), sorted; empty only when no location has a state.",
             items: { type: "string" }
           },
+          aliases: {
+            type: "array",
+            description: "Other names the hospital goes by: the location names its latest filing gives, often the public name where hospital_name is the legal entity (e.g. hospital_name \"VHS OF PHOENIX INC\" has alias \"Abrazo Central Hospital\"). Can also be a health system's clinics or service lines. query matches these as well as hospital_name. Empty when the filing names none.",
+            items: { type: "string" }
+          },
           structured_locations: {
             type: "array",
             description: "Same addresses as locations, plus geocoded coordinates where available.",
@@ -767,7 +772,7 @@ const toolDefinitions = {
   list_hospitals: {
     name: "list_hospitals",
     title: "List supported hospitals",
-    description: "Returns the hospitals supported by the medprice.ai API, with their hospital_id (opaque handle), EIN, name, structured_locations (addresses with geocoded coordinates where available), last_updated_on, and revision history (with per-revision has_payer_data, revision_id, and added_at - when medprice itself ingested that revision, as opposed to revision_date's source-file-reported update date). Defaults to returning the entire registry (currently a few hundred hospitals) in one call. If the response's next_page_token is non-empty, the result set was truncated: call this tool again passing that exact value as page_token to get the next page, and keep doing so until next_page_token is empty - do not stop after one page and conclude the list is complete. The response's total_count field (total across all pages) can be compared against how many hospitals you've accumulated so far as a completeness check, e.g. before answering questions like 'does medprice.ai cover any hospitals in Iowa'.",
+    description: "Returns the hospitals supported by the medprice.ai API, with their hospital_id (opaque handle), EIN, name (hospital_name is the legal entity the price file is filed under; aliases lists other names the hospital goes by, such as its public name), structured_locations (addresses with geocoded coordinates where available), last_updated_on, and revision history (with per-revision has_payer_data, revision_id, and added_at - when medprice itself ingested that revision, as opposed to revision_date's source-file-reported update date). Defaults to returning the entire registry (currently a few hundred hospitals) in one call. If the response's next_page_token is non-empty, the result set was truncated: call this tool again passing that exact value as page_token to get the next page, and keep doing so until next_page_token is empty - do not stop after one page and conclude the list is complete. The response's total_count field (total across all pages) can be compared against how many hospitals you've accumulated so far as a completeness check, e.g. before answering questions like 'does medprice.ai cover any hospitals in Iowa'.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -786,7 +791,7 @@ const toolDefinitions = {
         },
         query: {
           type: "string",
-          description: "Optional case-insensitive hospital-name search: matches substrings of hospital_name, ranked exact name, name prefix, word-start, then other substrings (ties by name). Blank is treated as unset, which keeps the default hospital_id ordering. total_count counts matches only."
+          description: "Optional case-insensitive hospital-name search: matches substrings of hospital_name and of its aliases (other names the hospital goes by, e.g. \"abrazo\" finds the hospital filed as \"VHS OF PHOENIX INC\"), ranked exact name, name prefix, word-start, then other substrings (ties by name). Blank is treated as unset, which keeps the default hospital_id ordering. total_count counts matches only."
         },
         state: {
           type: "string",

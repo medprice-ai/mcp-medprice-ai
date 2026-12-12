@@ -76,6 +76,9 @@ and returns:
 
 - **`page_size`** (optional) — maximum number of hospitals to return. Defaults to 500 (the entire current registry in one call), capped at 500.
 - **`page_token`** (optional) — opaque token from a previous response's `next_page_token`, for pagination. If `next_page_token` is non-empty, keep calling with it until it's empty rather than assuming one page is the full list.
+- **`query`** (optional) — case-insensitive search over `hospital_name` and each hospital's `aliases`, so a public name finds a hospital filed under its legal entity (`abrazo` finds the hospital filed as `VHS OF PHOENIX INC`).
+
+Each hospital's `hospital_name` is the legal entity its price file is filed under; `aliases` lists other names it goes by (the filing's own location names, often the public name). For a health system the list can include clinics and service lines.
 
 Each hospital's `revisions` array now includes a `revision_id` per revision (in addition to `revision_date` and `has_payer_data`) — pass it as `get_hospital_chargemaster_cost`'s `revision_id` to price that specific past revision instead of the hospital's latest one.
 
