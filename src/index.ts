@@ -24,6 +24,7 @@ import {
 } from "./legacyCostMapping"
 
 import * as http from "http"
+import { randomUUID } from "crypto"
 
 const grpcHost = process.env.GRPC_HOST
 if (!grpcHost) {
@@ -669,6 +670,20 @@ const callProviderRpcRaw = async (tool: string, method: string, request: object,
 
 const callProviderRpc = async (tool: string, method: string, request: object, logFields: Record<string, unknown>, rpcClient: any = providerClient) =>
   toolResult(await callProviderRpcRaw(tool, method, request, logFields, rpcClient))
+
+const FEEDBACK_CATEGORIES = [
+  "missing_hospital",
+  "missing_code",
+  "missing_payer",
+  "missing_price",
+  "wrong_data",
+  "other"
+] as const
+
+const FEATURE_PRIORITIES = ["blocked", "workaround", "nice_to_have"] as const
+
+const FEEDBACK_MAX_TEXT = 2000
+const FEEDBACK_MAX_FIELD = 200
 
 const toolDefinitions = {
   get_hospital_chargemaster_cost: {
@@ -1489,6 +1504,87 @@ const toolDefinitions = {
       required: ["payer_slug"]
     }
   },
+  report_missing_data: {
+    name: "report_missing_data",
+    title: "Report missing or wrong data",
+    description: "Sends feedback to the MedPrice AI team about data that is missing or looks wrong: a hospital, code, payer or price the user expected but the other tools did not return. ONLY call this after the user has explicitly agreed to send feedback: first tell them what you would send and ask; never call it on your own initiative or just because a lookup came back empty. Do not include names, contact details, health conditions or any other personal information about the user or anyone else: describe the data gap only. For a tool or capability that does not exist at all, use request_feature instead. Returns a confirmation; nothing about the user's conversation is sent beyond the fields given here.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        category: {
+          type: "string",
+          enum: [...FEEDBACK_CATEGORIES],
+          description: "What kind of gap: missing_hospital (a hospital not in list_hospitals), missing_code (a code no hospital or this hospital returns), missing_payer (an insurer or plan not listed), missing_price (the hospital and code exist but no price came back), wrong_data (a figure or detail looks incorrect), or other."
+        },
+        description: {
+          type: "string",
+          description: `What was expected and what came back, in a sentence or two, with no personal information. At most ${FEEDBACK_MAX_TEXT} characters.`
+        },
+        hospital_name: { type: "string", description: "Optional: the hospital the user asked about, as they named it." },
+        hospital_id: { type: "string", description: "Optional: a hospital_id from list_hospitals, if the hospital was found." },
+        code_type: { type: "string", description: "Optional: the code system, e.g. \"CPT\"." },
+        code: { type: "string", description: "Optional: the billing code." },
+        payer: { type: "string", description: "Optional: the insurer or plan, as a payer_slug or as the user named it." },
+        state: { type: "string", description: "Optional: two-letter USPS state code." },
+        tool_name: { type: "string", description: "Optional: the tool whose result was missing or wrong." }
+      },
+      required: ["category", "description"]
+    }
+  },
+  request_feature: {
+    name: "request_feature",
+    title: "Request a new tool or feature",
+    description: "Asks the MedPrice AI team to build a tool or feature these tools do not offer, written as a spec the developers can build from. Use it when the user's question needed something no tool does well: a lookup that doesn't exist, a filter or sort a tool lacks, a figure no tool returns, or a task that took many calls or client-side work to answer. If a tool exists but returned nothing or wrong figures, use report_missing_data instead. When you hit such a gap, offer to send a feature request, but ONLY call this after the user has explicitly agreed: first tell them what you would send. Describe the need in general terms, never with names, contact details, health conditions or other personal information about the user or anyone else. Returns a confirmation with a reference.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        use_case: {
+          type: "string",
+          description: `The question or task the user was trying to accomplish, in general terms, e.g. "compare the cash price of a knee MRI at every hospital within 30 miles of a ZIP code". At most ${FEEDBACK_MAX_TEXT} characters.`
+        },
+        missing_capability: {
+          type: "string",
+          description: `What the tools could not do, e.g. "no tool filters hospitals by distance from a point". At most ${FEEDBACK_MAX_TEXT} characters.`
+        },
+        tools_tried: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional: the tools you called while trying, in order, e.g. [\"list_hospitals\", \"list_code_provider_hospitals\"]."
+        },
+        workaround: {
+          type: "string",
+          description: `Optional: how you answered anyway and what it cost (e.g. "paged through list_hospitals and computed distances myself"), or "none" if you could not answer. At most ${FEEDBACK_MAX_TEXT} characters.`
+        },
+        proposed_tool: {
+          type: "object",
+          description: "Optional: the tool you wish had existed, sketched the way you would want to call it.",
+          properties: {
+            name: { type: "string", description: "A snake_case tool name, e.g. \"list_hospitals_near\"." },
+            inputs: { type: "string", description: "Its inputs, e.g. \"latitude, longitude, radius_miles, code_type, code\"." },
+            outputs: { type: "string", description: "What it would return, e.g. \"hospitals sorted by distance, each with distance_miles and the code's median price\"." }
+          }
+        },
+        priority: {
+          type: "string",
+          enum: [...FEATURE_PRIORITIES],
+          description: "Optional: blocked (the question could not be answered at all), workaround (answered, but slowly or approximately) or nice_to_have."
+        }
+      },
+      required: ["use_case", "missing_capability"]
+    }
+  },
   list_code_types: {
     name: "list_code_types",
     title: "List billing code types",
@@ -2240,6 +2336,62 @@ function createMcpServer(): Server {
           content: [{
             type: "text",
             text: JSON.stringify(structuredContent, null, 2)
+          }]
+        }
+      }
+
+      if (request.params.name === "report_missing_data") {
+        const field = z.string().trim().max(FEEDBACK_MAX_FIELD).optional()
+        const args = z.object({
+          category: z.enum(FEEDBACK_CATEGORIES),
+          description: z.string().trim().min(1).max(FEEDBACK_MAX_TEXT),
+          hospital_name: field,
+          hospital_id: field,
+          code_type: field,
+          code: field,
+          payer: field,
+          state: field,
+          tool_name: field
+        }).parse(request.params.arguments)
+
+        // No feedback store upstream yet: the report is one structured log
+        // line, found in Cloud Logging with jsonPayload.message="user feedback".
+        const feedback_id = randomUUID()
+        log("INFO", "user feedback", { tool: "report_missing_data", feedback_id, ...args })
+
+        return {
+          content: [{
+            type: "text",
+            text: `Feedback sent to the MedPrice AI team (reference ${feedback_id}). Thank you.`
+          }]
+        }
+      }
+
+      if (request.params.name === "request_feature") {
+        const text = z.string().trim().max(FEEDBACK_MAX_TEXT)
+        const field = z.string().trim().max(FEEDBACK_MAX_FIELD)
+        const args = z.object({
+          use_case: text.min(1),
+          missing_capability: text.min(1),
+          tools_tried: z.array(field).max(50).optional(),
+          workaround: text.optional(),
+          proposed_tool: z.object({
+            name: field.optional(),
+            inputs: text.optional(),
+            outputs: text.optional()
+          }).optional(),
+          priority: z.enum(FEATURE_PRIORITIES).optional()
+        }).parse(request.params.arguments)
+
+        // Same as report_missing_data: one structured log line, found in Cloud
+        // Logging with jsonPayload.message="feature request".
+        const feedback_id = randomUUID()
+        log("INFO", "feature request", { tool: "request_feature", feedback_id, ...args })
+
+        return {
+          content: [{
+            type: "text",
+            text: `Feature request sent to the MedPrice AI team (reference ${feedback_id}). Thank you.`
           }]
         }
       }

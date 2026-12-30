@@ -23,6 +23,8 @@ The server exposes five tools:
 - **`get_code_price_distribution`** — returns the distribution of every hospital's price for a billing code (percentiles, histogram, and the real hospital at each percentile), computed server-side. Use instead of paging through `list_hospital_code_costs` for "is this price high?" questions.
 - **`list_code_types`** — lists every distinct billing code type (e.g. CPT, MS-DRG) with catalogued cost data, along with each type's distinct code count and total hospital reports.
 - **`list_codes`** — lists every distinct code under a given code type, paginated, with a raw chargemaster description and reporting-hospital count per code. Use this to discover which codes exist under a code system before pricing them.
+- **`report_missing_data`** — sends feedback to the MedPrice AI team about a hospital, code, payer or price that is missing or looks wrong. The assistant is told to use it only after you agree to send feedback.
+- **`request_feature`** — asks the MedPrice AI team for a tool or feature that doesn't exist yet, described as a spec (what you were trying to do, what was missing, and the tool the assistant wishes it had). Also sent only after you agree.
 
 The typical flow is to call `list_hospitals` first to discover available hospitals and their IDs, then call `get_hospital_chargemaster_cost` with the desired `hospital_id` — or call `list_hospital_code_costs` directly when the question is about a code across hospitals rather than one specific hospital. Once installed, you can just ask your assistant something like:
 
