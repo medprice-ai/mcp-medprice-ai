@@ -234,3 +234,19 @@ describe("HTTP transport: request_feature", () => {
     expect(json.error ?? (json.result.isError ? json.result : undefined)).toBeDefined()
   })
 })
+
+describe("HTTP transport: list_codes argument check", () => {
+  it("rejects a call with neither code_type nor query, saying what to pass, without calling the backend", async () => {
+    const res = await postMcp({
+      jsonrpc: "2.0",
+      id: 30,
+      method: "tools/call",
+      params: { name: "list_codes", arguments: { query: "  " } }
+    }, { "MCP-Protocol-Version": "2025-06-18" })
+
+    const json = await readJsonRpcBody(res)
+    const message = json.error?.message ?? json.result?.content?.[0]?.text
+    expect(json.error ?? (json.result.isError ? json.result : undefined)).toBeDefined()
+    expect(message).toContain("list_codes needs code_type or query")
+  })
+})

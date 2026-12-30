@@ -1614,7 +1614,7 @@ const toolDefinitions = {
       properties: {
         code_type: {
           type: "string",
-          description: "Code system to list codes for, e.g. \"CPT\". From list_code_types. May be left empty when query is set, to search across code types (excluding hospital-specific CDM and LOCAL codes) - CodeSummary.code_type tells the hits apart in that case."
+          description: "Code system to list codes for, e.g. \"CPT\". From list_code_types. Required unless query is set; may be left empty when query is set, to search across code types (excluding hospital-specific CDM and LOCAL codes) - CodeSummary.code_type tells the hits apart in that case."
         },
         page_size: {
           type: "integer",
@@ -2308,6 +2308,14 @@ function createMcpServer(): Server {
           hospital_id: z.string().optional(),
           min_class_hospital_count: z.number().int().optional()
         }).parse(request.params.arguments)
+
+        // The backend answers this case with INVALID_ARGUMENT, but in production
+        // it reaches us as a bare "13 INTERNAL: Received RST_STREAM", which tells
+        // an agent nothing. Agents often call list_codes with no arguments to
+        // browse, so say what to pass instead.
+        if (!args.code_type?.trim() && !args.query?.trim()) {
+          throw new Error("list_codes needs code_type or query: pass a code_type from list_code_types (e.g. \"CPT\") to list that code system, or a query to search codes and descriptions across all code types.")
+        }
 
         log("INFO", "grpc request", { tool: "list_codes", code_type: args.code_type ?? "", query: args.query ?? "" })
         const grpcStart = Date.now()
