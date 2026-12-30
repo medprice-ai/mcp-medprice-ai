@@ -67,3 +67,6 @@ htmlreport/
 # OSX/Linux system files
 .DS_Store
 Thumbs.db
+
+# Claude Code: personal settings stay local; .claude/skills is shared
+.claude/settings.local.json

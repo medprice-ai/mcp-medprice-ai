@@ -14,6 +14,7 @@ const PORT = 34117
 const BASE_URL = `http://localhost:${PORT}/mcp`
 
 let server: ChildProcess
+let serverStdout = ""
 
 function toolsListRequest(id: number, protocolVersion?: string) {
   const params = protocolVersion === undefined
@@ -61,12 +62,16 @@ beforeAll(async () => {
       PORT: String(PORT),
       GRPC_HOST: "127.0.0.1:1"
     },
-    stdio: ["ignore", "pipe", "pipe"]
+    stdio: ["ignore", "pipe", "pipe"],
+    // Own process group, so afterAll can stop tsx's node child too, not just
+    // the npx wrapper (killing only npx leaves the server holding PORT).
+    detached: true
   })
 
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("server did not start in time")), 15000)
     server.stdout?.on("data", (chunk: Buffer) => {
+      serverStdout += chunk.toString()
       if (chunk.toString().includes("HTTP server listening")) {
         clearTimeout(timeout)
         resolve()
@@ -78,7 +83,7 @@ beforeAll(async () => {
 }, 20000)
 
 afterAll(() => {
-  server?.kill()
+  if (server?.pid) process.kill(-server.pid, "SIGTERM")
 })
 
 describe("HTTP transport: legacy version inside a modern _meta envelope (issue #43)", () => {
@@ -133,5 +138,115 @@ describe("HTTP transport: legacy version inside a modern _meta envelope (issue #
     expect(res.status).toBe(400)
     const json = await readJsonRpcBody(res)
     expect(json.error.code).toBe(-32700)
+  })
+})
+
+describe("HTTP transport: report_missing_data", () => {
+  it("is listed with category and description required", async () => {
+    const res = await postMcp(toolsListRequest(10), { "MCP-Protocol-Version": "2025-06-18" })
+    const json = await readJsonRpcBody(res)
+    const tool = json.result.tools.find((t: any) => t.name === "report_missing_data")
+    expect(tool).toBeDefined()
+    expect(tool.inputSchema.required).toEqual(["category", "description"])
+    expect(tool.annotations.readOnlyHint).toBe(false)
+  })
+
+  it("logs the report as one structured line and returns a reference", async () => {
+    const res = await postMcp({
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: {
+        name: "report_missing_data",
+        arguments: { category: "missing_hospital", description: "Expected Example General in list_hospitals", state: "TX" }
+      }
+    }, { "MCP-Protocol-Version": "2025-06-18" })
+
+    const json = await readJsonRpcBody(res)
+    expect(json.error).toBeUndefined()
+    expect(json.result.isError).toBeFalsy()
+    const reference = /reference ([0-9a-f-]{36})/.exec(json.result.content[0].text)?.[1]
+    expect(reference).toBeDefined()
+
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const entry = serverStdout.split("\n").filter(Boolean).map((line) => JSON.parse(line))
+      .find((e) => e.message === "user feedback" && e.feedback_id === reference)
+    expect(entry).toMatchObject({ category: "missing_hospital", state: "TX", description: "Expected Example General in list_hospitals" })
+  })
+
+  it("rejects a report with an unknown category", async () => {
+    const res = await postMcp({
+      jsonrpc: "2.0",
+      id: 12,
+      method: "tools/call",
+      params: { name: "report_missing_data", arguments: { category: "bogus", description: "x" } }
+    }, { "MCP-Protocol-Version": "2025-06-18" })
+
+    const json = await readJsonRpcBody(res)
+    expect(json.error ?? (json.result.isError ? json.result : undefined)).toBeDefined()
+  })
+})
+
+describe("HTTP transport: request_feature", () => {
+  it("logs the request with its proposed tool and returns a reference", async () => {
+    const res = await postMcp({
+      jsonrpc: "2.0",
+      id: 20,
+      method: "tools/call",
+      params: {
+        name: "request_feature",
+        arguments: {
+          use_case: "Compare a code's price at hospitals near a ZIP code",
+          missing_capability: "No tool filters hospitals by distance",
+          tools_tried: ["list_hospitals", "list_code_provider_hospitals"],
+          workaround: "Paged through list_hospitals and computed distances client-side",
+          proposed_tool: { name: "list_hospitals_near", inputs: "latitude, longitude, radius_miles", outputs: "hospitals by distance" },
+          priority: "workaround"
+        }
+      }
+    }, { "MCP-Protocol-Version": "2025-06-18" })
+
+    const json = await readJsonRpcBody(res)
+    expect(json.error).toBeUndefined()
+    expect(json.result.isError).toBeFalsy()
+    const reference = /reference ([0-9a-f-]{36})/.exec(json.result.content[0].text)?.[1]
+    expect(reference).toBeDefined()
+
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const entry = serverStdout.split("\n").filter(Boolean).map((line) => JSON.parse(line))
+      .find((e) => e.message === "feature request" && e.feedback_id === reference)
+    expect(entry).toMatchObject({
+      priority: "workaround",
+      tools_tried: ["list_hospitals", "list_code_provider_hospitals"],
+      proposed_tool: { name: "list_hospitals_near" }
+    })
+  })
+
+  it("rejects a request missing missing_capability", async () => {
+    const res = await postMcp({
+      jsonrpc: "2.0",
+      id: 21,
+      method: "tools/call",
+      params: { name: "request_feature", arguments: { use_case: "x" } }
+    }, { "MCP-Protocol-Version": "2025-06-18" })
+
+    const json = await readJsonRpcBody(res)
+    expect(json.error ?? (json.result.isError ? json.result : undefined)).toBeDefined()
+  })
+})
+
+describe("HTTP transport: list_codes argument check", () => {
+  it("rejects a call with neither code_type nor query, saying what to pass, without calling the backend", async () => {
+    const res = await postMcp({
+      jsonrpc: "2.0",
+      id: 30,
+      method: "tools/call",
+      params: { name: "list_codes", arguments: { query: "  " } }
+    }, { "MCP-Protocol-Version": "2025-06-18" })
+
+    const json = await readJsonRpcBody(res)
+    const message = json.error?.message ?? json.result?.content?.[0]?.text
+    expect(json.error ?? (json.result.isError ? json.result : undefined)).toBeDefined()
+    expect(message).toContain("list_codes needs code_type or query")
   })
 })
