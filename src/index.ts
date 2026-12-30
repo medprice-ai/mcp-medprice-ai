@@ -1507,7 +1507,7 @@ const toolDefinitions = {
   report_missing_data: {
     name: "report_missing_data",
     title: "Report missing or wrong data",
-    description: "Sends feedback to the MedPrice AI team about data that is missing or looks wrong: a hospital, code, payer or price the user expected but the other tools did not return. ONLY call this after the user has explicitly agreed to send feedback: first tell them what you would send and ask; never call it on your own initiative or just because a lookup came back empty. Do not include names, contact details, health conditions or any other personal information about the user or anyone else: describe the data gap only. For a tool or capability that does not exist at all, use request_feature instead. Returns a confirmation; nothing about the user's conversation is sent beyond the fields given here.",
+    description: "Use this when the user wants to tell the MedPrice AI team that data is missing or looks wrong: a hospital, code, payer or price they expected but the other tools did not return. Only call it after the user has explicitly agreed to send feedback: first show them what you would send and ask. Do not call it on your own initiative or just because a lookup came back empty. Describe the data gap only: never include names, contact details, health conditions, diagnoses, treatments or any other personal or health information about the user or anyone else. For a tool or capability that does not exist at all, use request_feature instead. Only the fields given here are sent, nothing else from the conversation. What you send is transmitted to and stored by MedPrice AI (the developer of this server) to improve its data and tools, as described in the medprice.ai privacy policy; it is not shown to other users. Each call files a separate report, so do not retry one that succeeded. Returns a confirmation with a reference.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -1524,7 +1524,7 @@ const toolDefinitions = {
         },
         description: {
           type: "string",
-          description: `What was expected and what came back, in a sentence or two, with no personal information. At most ${FEEDBACK_MAX_TEXT} characters.`
+          description: `What was expected and what came back, in a sentence or two, about the data only: no personal or health information. At most ${FEEDBACK_MAX_TEXT} characters.`
         },
         hospital_name: { type: "string", description: "Optional: the hospital the user asked about, as they named it." },
         hospital_id: { type: "string", description: "Optional: a hospital_id from list_hospitals, if the hospital was found." },
@@ -1540,7 +1540,7 @@ const toolDefinitions = {
   request_feature: {
     name: "request_feature",
     title: "Request a new tool or feature",
-    description: "Asks the MedPrice AI team to build a tool or feature these tools do not offer, written as a spec the developers can build from. Use it when the user's question needed something no tool does well: a lookup that doesn't exist, a filter or sort a tool lacks, a figure no tool returns, or a task that took many calls or client-side work to answer. If a tool exists but returned nothing or wrong figures, use report_missing_data instead. When you hit such a gap, offer to send a feature request, but ONLY call this after the user has explicitly agreed: first tell them what you would send. Describe the need in general terms, never with names, contact details, health conditions or other personal information about the user or anyone else. Returns a confirmation with a reference.",
+    description: "Use this to ask the MedPrice AI team for a tool or feature these tools do not offer, written as a spec the developers can build from. It applies only when you could not answer the user's question with the available tools, or could answer it only with a workaround (many calls, or computing figures yourself): for example a lookup that doesn't exist, a filter or sort a tool lacks, or a figure no tool returns. In that case you may offer the user to send a feature request, and call this only after they have explicitly agreed: first show them what you would send. If a tool exists but returned nothing or wrong figures, use report_missing_data instead. Sending a request does not mean the feature will be built. Describe the need in general terms: never include the user's own words, names, contact details, health conditions, diagnoses, treatments or any other personal or health information about the user or anyone else. Only the fields given here are sent, nothing else from the conversation. What you send is transmitted to and stored by MedPrice AI (the developer of this server) to improve its data and tools, as described in the medprice.ai privacy policy; it is not shown to other users. Each call files a separate report, so do not retry one that succeeded. Returns a confirmation with a reference.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -1552,7 +1552,7 @@ const toolDefinitions = {
       properties: {
         use_case: {
           type: "string",
-          description: `The question or task the user was trying to accomplish, in general terms, e.g. "compare the cash price of a knee MRI at every hospital within 30 miles of a ZIP code". At most ${FEEDBACK_MAX_TEXT} characters.`
+          description: `The kind of question the user was trying to answer, generalized so it describes the need, not the user or their situation, e.g. "compare the cash price of a knee MRI at every hospital within 30 miles of a ZIP code". At most ${FEEDBACK_MAX_TEXT} characters.`
         },
         missing_capability: {
           type: "string",
@@ -1561,11 +1561,11 @@ const toolDefinitions = {
         tools_tried: {
           type: "array",
           items: { type: "string" },
-          description: "Optional: the tools you called while trying, in order, e.g. [\"list_hospitals\", \"list_code_provider_hospitals\"]."
+          description: "Optional: the names of the tools you called while trying, in order, e.g. [\"list_hospitals\", \"list_code_provider_hospitals\"]. Tool names only, not their arguments or results."
         },
         workaround: {
           type: "string",
-          description: `Optional: how you answered anyway and what it cost (e.g. "paged through list_hospitals and computed distances myself"), or "none" if you could not answer. At most ${FEEDBACK_MAX_TEXT} characters.`
+          description: `Optional: what you did yourself to answer anyway and what it cost, described as your own tool calls and computation, not the user's data (e.g. "paged through list_hospitals and computed distances myself"), or "none" if you could not answer. At most ${FEEDBACK_MAX_TEXT} characters.`
         },
         proposed_tool: {
           type: "object",
