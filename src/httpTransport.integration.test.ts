@@ -183,7 +183,9 @@ describe("HTTP transport: report_missing_data", () => {
     }, { "MCP-Protocol-Version": "2025-06-18" })
 
     const json = await readJsonRpcBody(res)
-    expect(json.error ?? (json.result.isError ? json.result : undefined)).toBeDefined()
+    expect(json.error).toBeUndefined()
+    expect(json.result.isError).toBe(true)
+    expect(json.result.content[0].text).toMatch(/^Invalid arguments: category: /)
   })
 })
 
@@ -231,7 +233,9 @@ describe("HTTP transport: request_feature", () => {
     }, { "MCP-Protocol-Version": "2025-06-18" })
 
     const json = await readJsonRpcBody(res)
-    expect(json.error ?? (json.result.isError ? json.result : undefined)).toBeDefined()
+    expect(json.error).toBeUndefined()
+    expect(json.result.isError).toBe(true)
+    expect(json.result.content[0].text).toContain("missing_capability")
   })
 })
 
@@ -245,8 +249,41 @@ describe("HTTP transport: list_codes argument check", () => {
     }, { "MCP-Protocol-Version": "2025-06-18" })
 
     const json = await readJsonRpcBody(res)
-    const message = json.error?.message ?? json.result?.content?.[0]?.text
-    expect(json.error ?? (json.result.isError ? json.result : undefined)).toBeDefined()
-    expect(message).toContain("list_codes needs code_type or query")
+    expect(json.error).toBeUndefined()
+    expect(json.result.isError).toBe(true)
+    expect(json.result.content[0].text).toContain("list_codes needs code_type or query")
+  })
+})
+
+// Failed tool calls come back as results with isError: true, not JSON-RPC
+// errors: the model can read and act on them, and Claude's connector directory
+// counts JSON-RPC errors against the server's health.
+describe("HTTP transport: tool errors", () => {
+  it("returns a backend failure as an isError result with the gRPC status", async () => {
+    // GRPC_HOST points at 127.0.0.1:1, so every backend call fails UNAVAILABLE.
+    const res = await postMcp({
+      jsonrpc: "2.0",
+      id: 40,
+      method: "tools/call",
+      params: { name: "list_code_types", arguments: {} }
+    }, { "MCP-Protocol-Version": "2025-06-18" })
+
+    const json = await readJsonRpcBody(res)
+    expect(json.error).toBeUndefined()
+    expect(json.result.isError).toBe(true)
+    expect(json.result.content[0].text).toMatch(/^14 UNAVAILABLE/)
+  }, 15000)
+
+  it("keeps an unknown tool a JSON-RPC protocol error", async () => {
+    const res = await postMcp({
+      jsonrpc: "2.0",
+      id: 41,
+      method: "tools/call",
+      params: { name: "no_such_tool", arguments: {} }
+    }, { "MCP-Protocol-Version": "2025-06-18" })
+
+    const json = await readJsonRpcBody(res)
+    expect(json.result).toBeUndefined()
+    expect(json.error.message).toContain("unknown tool: no_such_tool")
   })
 })

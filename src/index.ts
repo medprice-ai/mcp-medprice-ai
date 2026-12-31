@@ -635,6 +635,34 @@ const toPriceTermsFilter = (f: z.infer<typeof priceTermsFilterZod>) => {
   return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined))
 }
 
+// A tools/call for a tool this server doesn't have: stays a JSON-RPC protocol
+// error, as the MCP spec asks. Every other failure becomes a tool result.
+class UnknownToolError extends Error {}
+
+// Text for a failed tool call that the model can act on: zod's issues as
+// "field: problem", gRPC errors as "<code> <STATUS>: <backend message>".
+const toolErrorText = (err: unknown): string => {
+  if (err instanceof z.ZodError) {
+    const issues = err.issues.map((issue) => `${issue.path.join(".") || "arguments"}: ${issue.message}`)
+    return `Invalid arguments: ${issues.join("; ")}`
+  }
+  return err instanceof Error ? err.message : String(err)
+}
+
+// Returns failed tool calls as results with isError: true instead of JSON-RPC
+// errors, so the model sees the message and can retry with fixed arguments.
+// Claude's connector directory also counts JSON-RPC errors against a server's
+// health, but not errors a tool reports in its own result.
+const toolErrorsAsResults = <R, T>(handler: (request: R) => Promise<T>) =>
+  async (request: R) => {
+    try {
+      return await handler(request)
+    } catch (err) {
+      if (err instanceof UnknownToolError) throw err
+      return { content: [{ type: "text" as const, text: toolErrorText(err) }], isError: true }
+    }
+  }
+
 const toolResult = (response: unknown) => {
   const structuredContent = stripSyntheticOneofs(response)
   return {
@@ -1702,7 +1730,7 @@ function createMcpServer(): Server {
 
   server.setRequestHandler(
     "tools/call",
-    async (request) => {
+    toolErrorsAsResults(async (request) => {
       if (request.params.name === "get_hospital_chargemaster_cost") {
         const args = z.object({
           hospital_id: z.string(),
@@ -2404,8 +2432,8 @@ function createMcpServer(): Server {
         }
       }
 
-      throw new Error("unknown tool")
-    })
+      throw new UnknownToolError(`unknown tool: ${request.params.name}`)
+    }))
 
   return server
 }
